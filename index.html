@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>読書アプリ</title>
+<!-- iPhone のホーム画面に追加したとき用 -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="読書">
+<meta name="theme-color" content="#f6f4ef">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #fff; --text: #2b2b2b; --sub: #777; --line: #e3dfd6;
+    --accent: #4a6b8a; --ok: #2e7d4f; --ng: #b0b0b0; --err: #c0563f;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif; }
+  header { position: sticky; top: 0; z-index: 10; background: var(--bg);
+    border-bottom: 1px solid var(--line); padding: 12px 20px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+  header h1 { font-size: 20px; margin: 0; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs button { border: 1px solid var(--line); background: #fff; }
+  .tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .actions { margin-left: auto; display: flex; gap: 8px; }
+  button { font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 6px;
+    border: 1px solid var(--accent); background: #fff; color: var(--accent); cursor: pointer; white-space: nowrap; }
+  button.primary { background: var(--accent); color: #fff; }
+  button.danger { border-color: var(--err); color: var(--err); }
+  main { padding: 20px; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 20px; }
+  .empty { color: var(--sub); text-align: center; padding: 60px 0; grid-column: 1 / -1; }
+  .card { cursor: pointer; }
+  .cover { aspect-ratio: 2 / 3; background: #ddd8cc; border-radius: 4px; overflow: hidden;
+    box-shadow: 0 2px 6px rgba(0,0,0,.15); display: flex; align-items: center; justify-content: center;
+    transition: transform .15s; }
+  .card:hover .cover { transform: translateY(-3px); }
+  .cover img { width: 100%; height: 100%; object-fit: cover; }
+  .cover .ph { padding: 10px; font-size: 13px; text-align: center; color: #555; }
+  .meta { padding-top: 8px; font-size: 13px; }
+  .meta .t { font-weight: bold; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .meta .a, .meta .d { color: var(--sub); font-size: 12px; margin-top: 2px; }
+  .marks { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 5px; text-decoration: none; }
+  .mark { font-size: 11px; padding: 1px 5px; border-radius: 3px; background: #eee; color: var(--ng); }
+  .mark.held { background: #e3f1e8; color: var(--ok); }
+  .mark.error { background: #f8e6e1; color: var(--err); }
+
+  dialog { border: none; border-radius: 10px; padding: 0; width: min(640px, 94vw); max-height: 90vh; }
+  dialog::backdrop { background: rgba(0,0,0,.4); }
+  .dlg { padding: 20px; }
+  .dlg h2 { margin: 0 0 14px; font-size: 18px; }
+  .dlg-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  input[type=text], input[type=date], select, textarea { font: inherit; font-size: 14px; padding: 6px 8px;
+    border: 1px solid var(--line); border-radius: 6px; width: 100%; }
+  textarea { min-height: 120px; resize: vertical; }
+  .row { display: flex; gap: 8px; }
+  .results { margin-top: 12px; max-height: 55vh; overflow-y: auto; }
+  .result { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .result img, .result .noimg { width: 48px; height: 70px; object-fit: cover; background: #ddd8cc; flex-shrink: 0; }
+  .result .info { flex: 1; font-size: 13px; }
+  .result .info .a { color: var(--sub); font-size: 12px; }
+  .result .info .ed { font-size: 12px; color: var(--accent); }
+  .detail { display: flex; gap: 18px; }
+  .detail .cover { width: 130px; flex-shrink: 0; align-self: flex-start; }
+  .detail .body { flex: 1; min-width: 0; }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; color: var(--sub); margin-bottom: 4px; }
+  table.hold { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.hold td { padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  table.hold td:first-child { white-space: nowrap; }
+  .ok { color: var(--ok); } .ng { color: var(--sub); } .er { color: var(--err); }
+  .note { font-size: 12px; color: var(--sub); }
+  a { color: var(--accent); }
+  #syncStatus { font-size: 12px; color: var(--sub); cursor: pointer; }
+  #syncStatus.er { color: var(--err); }
+  @media (max-width: 520px) {
+    .detail { flex-direction: column; }
+    header { padding: 10px 12px; gap: 8px 12px; }
+    header h1 { font-size: 18px; }
+    .actions { margin-left: 0; width: 100%; }
+    .actions button { flex: 1; padding: 6px 4px; }
+    main { padding: 14px 12px; }
+    #grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px; }
+    /* iPhone で入力欄を押したときに画面が拡大されないよう 16px にする */
+    input[type=text], input[type=password], input[type=date], select, textarea { font-size: 16px; }
+    .result { flex-wrap: wrap; }
+    .result .info { min-width: 60%; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>読書アプリ</h1>
+  <nav class="tabs">
+    <button data-filter="all" class="active">すべて</button>
+    <button data-filter="want">読みたい</button>
+    <button data-filter="read">読んだ</button>
+  </nav>
+  <span id="syncStatus" title="押すと今すぐ同期します"></span>
+  <div class="actions">
+    <button class="primary" id="btnAdd">＋ 本を追加</button>
+    <button id="btnKindle">Kindle確認</button>
+    <button id="btnSettings">設定</button>
+  </div>
+</header>
+
+<main><div id="grid"></div></main>
+
+<!-- 本の追加 -->
+<dialog id="dlgAdd">
+  <div class="dlg">
+    <h2>本を追加</h2>
+    <form id="searchForm" class="row">
+      <input type="text" id="searchInput" placeholder="タイトル・著者名・ISBN（例：博士の愛した数式 小川洋子）">
+      <button class="primary" type="submit">検索</button>
+    </form>
+    <div class="results" id="results"></div>
+    <details id="manualBox" style="margin-top:14px">
+      <summary class="note" style="cursor:pointer">検索で見つからない本を手入力で追加する（Kindleだけの本など）</summary>
+      <form id="manualForm" style="margin-top:10px">
+        <div class="field"><label>タイトル（必須）</label><input type="text" id="mTitle" required></div>
+        <div class="field"><label>著者</label><input type="text" id="mAuthors"></div>
+        <div class="field"><label>ISBN（わかれば。入れると表紙と図書館の蔵書を確認します）</label><input type="text" id="mIsbn"></div>
+        <div class="row" style="align-items:center">
+          <button type="submit" data-status="want">読みたいに追加</button>
+          <button type="submit" data-status="read">読んだに追加</button>
+          <span class="note" id="manualMsg"></span>
+        </div>
+      </form>
+    </details>
+    <div class="dlg-foot"><button data-close>閉じる</button></div>
+  </div>
+</dialog>
+
+<!-- 本の詳細 -->
+<dialog id="dlgBook">
+  <div class="dlg" id="bookBody"></div>
+</dialog>
+
+<!-- Kindle確認 -->
+<dialog id="dlgKindle">
+  <div class="dlg">
+    <h2>Kindle確認</h2>
+    <div class="field">
+      <label>① Kindleが「あり」以外（未確認・なし）の「読みたい」本の一覧をコピーして、Claude に貼り付けてください</label>
+      <textarea id="kindleList" readonly style="min-height:90px"></textarea>
+      <div class="row" style="margin-top:6px; align-items:center">
+        <button id="btnCopyKindle">一覧をコピー</button>
+        <span class="note" id="copyMsg"></span>
+      </div>
+    </div>
+    <div class="field">
+      <label>② Claude から返ってきた結果を貼り付けて「取り込む」を押してください</label>
+      <textarea id="kindleImport" placeholder="9784101215235 あり&#10;9784334926946 なし" style="min-height:90px"></textarea>
+      <div class="row" style="margin-top:6px; align-items:center">
+        <button class="primary" id="btnImportKindle">取り込む</button>
+        <span class="note" id="importMsg"></span>
+      </div>
+    </div>
+    <div class="dlg-foot"><button data-close>閉じる</button></div>
+  </div>
+</dialog>
+
+<!-- 設定 -->
+<dialog id="dlgSettings">
+  <div class="dlg">
+    <h2>設定</h2>
+    <div class="field">
+      <label>カーリル API アプリケーションキー（図書館の蔵書確認に使います）</label>
+      <input type="text" id="appkeyInput">
+      <p class="note">キーは <a href="https://calil.jp/api/dashboard/" target="_blank" rel="noopener">カーリルのAPIページ</a> で無料で取得できます。同期を設定すると、ほかの端末にも引き継がれます。</p>
+    </div>
+    <div class="field">
+      <label>同期：データを保存する GitHub のリポジトリ（ユーザー名/リポジトリ名）</label>
+      <input type="text" id="ghRepoInput" placeholder="chisato975/reading-data">
+    </div>
+    <div class="field">
+      <label>同期：GitHub のアクセストークン（空欄なら同期しません）</label>
+      <input type="password" id="ghTokenInput" autocomplete="off">
+      <p class="note">パソコンとスマホで同じ本のデータを使うためのものです。トークンはこの端末の中だけに保存されます。</p>
+    </div>
+    <div class="dlg-foot">
+      <button data-close>閉じる</button>
+      <button class="primary" id="btnSaveSettings">保存</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+const LIBS = [
+  { id: 'Toyama_Takaoka', name: '高岡市図書館',   short: '高岡市' },
+  { id: 'Toyama_Pref',    name: '富山県立図書館', short: '富山県' },
+  { id: 'Ishikawa_Pref',  name: '石川県立図書館', short: '石川県' },
+];
+const KEY_BOOKS = 'reading-app-books';
+const KEY_APPKEY = 'reading-app-calil-appkey';
+const KEY_DELETED = 'reading-app-deleted';    // 削除した本の記録（ほかの端末でも消すため）{ id: 削除した時刻 }
+const KEY_GH_REPO = 'reading-app-github-repo';
+const KEY_GH_TOKEN = 'reading-app-github-token';
+
+let books = JSON.parse(localStorage.getItem(KEY_BOOKS) || '[]');
+let deleted = JSON.parse(localStorage.getItem(KEY_DELETED) || '{}');
+// 同期では本ごとに新しいほうを残すので、更新した時刻を持たせる
+for (const b of books) b.updatedAt ||= b.addedAt || 0;
+// 確認の途中でページを閉じた本は「未確認」に戻す
+for (const b of books) for (const id in (b.holdings || {})) if (b.holdings[id].state === 'running') delete b.holdings[id];
+// 表示できなかった国立国会図書館の表紙画像を、Google ブックスの表紙に置き換える
+for (const b of books) if (b.isbn && /ndlsearch\.ndl\.go\.jp\/thumbnail/.test(b.image || '')) b.image = coverUrl(b.isbn);
+let filter = 'all';
+let searchResults = [];
+let searchSeq = 0;
+let fuzzyNote = '';
+let showNoIsbn = false;  // ISBNのない資料も表示するか（検索のたびに戻す）
+let lastPending = 0;
+const ndlCache = new Map(); // 同じ検索をくり返したときはすぐに結果を出す（ページを開いている間だけ）
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const saveLocal = () => {
+  localStorage.setItem(KEY_BOOKS, JSON.stringify(books, (k, v) => k === 'checking' ? undefined : v));
+  localStorage.setItem(KEY_DELETED, JSON.stringify(deleted));
+};
+const save = () => { saveLocal(); scheduleSync(); };
+const touch = book => { book.updatedAt = Date.now(); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const findBook = id => books.find(b => b.id === id);
+
+// カーリルの本のページ（API利用条件により、蔵書の結果を表示するときはここへリンクする）
+function calilUrl(isbn) {
+  let s = String(isbn).replace(/[^\dXx]/g, '');
+  if (s.length === 13 && s.startsWith('978')) {
+    const core = s.slice(3, 12);
+    let sum = 0;
+    for (let i = 0; i < 9; i++) sum += (10 - i) * Number(core[i]);
+    const c = (11 - (sum % 11)) % 11;
+    s = core + (c === 10 ? 'X' : String(c));
+  }
+  return 'https://calil.jp/book/' + s;
+}
+
+function coverHtml(book) {
+  const ph = `<div class="ph">${esc(book.title)}</div>`;
+  if (!book.image) return ph;
+  return `<img src="${esc(book.image)}" alt="" loading="lazy" onerror="this.outerHTML=this.dataset.ph" data-ph="${esc(ph)}">`;
+}
+
+// ---------- 一覧 ----------
+function sortBooks(list) {
+  // 読了年月日の新しい順。読了日のない本は後ろ（追加が新しい順）
+  return [...list].sort((a, b) => {
+    if (a.readDate && b.readDate) return b.readDate.localeCompare(a.readDate);
+    if (a.readDate) return -1;
+    if (b.readDate) return 1;
+    return b.addedAt - a.addedAt;
+  });
+}
+
+function holdMarks(book) {
+  const h = book.holdings || {};
+  const marks = LIBS.map(l => {
+    const s = h[l.id]?.state;
+    const cls = s === 'held' ? 'held' : s === 'error' ? 'error' : '';
+    const sym = s === 'held' ? '○' : s === 'none' ? '？' : s === 'error' ? '!' : s === 'running' ? '…' : '－';
+    const tip = s === 'none' ? '：このISBNでは見つかりませんでした' : '';
+    return `<span class="mark ${cls}" title="${esc(l.name + tip)}">${l.short}${sym}</span>`;
+  });
+  const k = book.kindle;
+  marks.push(`<span class="mark ${k === 'yes' ? 'held' : ''}">Kindle${k === 'yes' ? '○' : k === 'no' ? '×' : '－'}</span>`);
+  return marks.join('');
+}
+
+function render() {
+  const list = sortBooks(books.filter(b => filter === 'all' || b.status === filter));
+  const grid = $('#grid');
+  if (!list.length) {
+    grid.innerHTML = `<div class="empty">本がありません。「＋ 本を追加」から登録してください。</div>`;
+    return;
+  }
+  grid.innerHTML = list.map(b => `
+    <div class="card" data-id="${b.id}">
+      <div class="cover">${coverHtml(b)}</div>
+      <div class="meta">
+        <div class="t">${esc(b.title)}</div>
+        <div class="a">${esc(b.authors)}</div>
+        <div class="d">${b.status === 'read' ? '読了 ' + (b.readDate ? b.readDate.replaceAll('-', '/') : '（日付未入力）') : '読みたい'}</div>
+        ${b.isbn && b.holdingsCheckedAt
+          ? `<a class="marks" href="${calilUrl(b.isbn)}" target="_blank" rel="noopener" title="カーリルで見る" onclick="event.stopPropagation()">${holdMarks(b)}</a>`
+          : `<div class="marks">${holdMarks(b)}</div>`}
+      </div>
+    </div>`).join('');
+}
+
+$('#grid').addEventListener('click', e => {
+  const card = e.target.closest('.card');
+  if (card) openBook(card.dataset.id);
+});
+
+document.querySelectorAll('.tabs button').forEach(btn => btn.addEventListener('click', () => {
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  filter = btn.dataset.filter;
+  render();
+}));
+
+document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
+
+// ---------- 本の検索・追加（Google Books API） ----------
+$('#btnAdd').addEventListener('click', () => {
+  $('#results').innerHTML = '';
+  $('#searchInput').value = '';
+  $('#manualMsg').textContent = '';
+  $('#dlgAdd').showModal();
+});
+
+$('#searchForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const q = $('#searchInput').value.trim();
+  if (!q) return;
+  const digits = q.replace(/[-\s]/g, '').toUpperCase();
+  const isIsbn = /^(\d{9}[\dXx]|\d{13})$/.test(digits);
+  const seq = ++searchSeq; // 新しい検索が始まったら、前の検索の結果は捨てる
+  searchResults = [];
+  fuzzyNote = '';
+  showNoIsbn = false;
+  renderResults(1);
+  try {
+    // 問い合わせの一覧（前にあるものほど結果を上に表示する）
+    const queries = [];
+    if (isIsbn) {
+      queries.push('isbn=' + digits);
+    } else {
+      const words = q.split(/\s+/).filter(Boolean).slice(0, 4);
+      if (words.length > 1) {
+        // スペース区切りなら「タイトル＋著者名」の組み合わせで探す（例：博士の愛した数式 小川洋子）
+        for (let k = 1; k < words.length; k++) {
+          const front = encodeURIComponent(words.slice(0, k).join(' '));
+          const back = encodeURIComponent(words.slice(k).join(' '));
+          queries.push(`mediatype=books&title=${front}&creator=${back}`);
+          queries.push(`mediatype=books&title=${back}&creator=${front}`);
+        }
+        queries.push('mediatype=books&title=' + encodeURIComponent(q)); // スペースを含むタイトル用
+      } else {
+        queries.push('mediatype=books&title=' + encodeURIComponent(q), 'mediatype=books&creator=' + encodeURIComponent(q));
+      }
+    }
+    // 返ってきた順に結果を表示する（一部が失敗しても、成功した分は表示する）
+    const parts = queries.map(() => []);
+    let pending = queries.length, failures = 0, firstErr = null;
+    const merge = () => {
+      const seen = new Set();
+      return parts.flat().filter(b => {
+        const k = b.isbn || b.title + '|' + b.authors;
+        return !seen.has(k) && seen.add(k);
+      });
+    };
+    // 「タイトル＋著者名」の問い合わせは点字版などのISBNのない資料が多く混ざるので、多めに取る
+    await Promise.all(queries.map((p, i) => searchNdl(p, p.includes('title=') && p.includes('creator=') ? 100 : 30).then(items => { parts[i] = items; }, err => { failures++; firstErr ||= err; })
+      .finally(() => {
+        pending--;
+        if (seq !== searchSeq) return;
+        searchResults = merge();
+        if (searchResults.length || pending) renderResults(pending);
+      })));
+    if (seq !== searchSeq) return;
+    if (failures === queries.length) throw firstErr;
+    // 見つからなければ、タイトルの後ろを少しずつ削って近いタイトルを探す（うろ覚えの書名対策）
+    if (!searchResults.length && !isIsbn) {
+      const plain = q.replace(/\s+/g, '');
+      for (const len of [Math.floor(plain.length * 2 / 3), Math.floor(plain.length / 2)]) {
+        if (len < 3) break;
+        renderResults(1, `「${q}」では見つからなかったので、近いタイトルを探しています…`);
+        searchResults = await searchNdl('mediatype=books&title=' + encodeURIComponent(plain.slice(0, len)));
+        if (seq !== searchSeq) return;
+        if (searchResults.length) { fuzzyNote = `「${q}」では見つからなかったので、「${plain.slice(0, len)}」で始まるタイトルを表示しています。`; break; }
+      }
+    }
+    renderResults(0);
+  } catch (err) {
+    if (seq !== searchSeq) return;
+    console.error(err);
+    $('#results').innerHTML = err.status === 429 || err.status >= 500
+      ? '<p class="note">国立国会図書館サーチが混み合っていて検索できませんでした。少し時間をおいて、もう一度お試しください。</p>'
+      : '<p class="note">検索に失敗しました。インターネット接続を確認して、もう一度お試しください。</p>';
+  }
+});
+
+// ISBN-10 を ISBN-13 に変換（表紙画像の取得用）
+function toIsbn13(isbn) {
+  if (isbn.length !== 10) return isbn;
+  const core = '978' + isbn.slice(0, 9);
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(core[i]) * (i % 2 ? 3 : 1);
+  return core + ((10 - (sum % 10)) % 10);
+}
+
+// 著者名を「村上, 春樹, 1949-」→「村上春樹」のように整える
+function cleanCreator(s) {
+  const parts = s.split(',').map(p => p.trim()).filter(p => p && !/^[\d\-?.]+$/.test(p));
+  return parts.join(/[一-龠ぁ-んァ-ヶ]/.test(s) ? '' : ' ');
+}
+
+// 表紙画像（Google ブックスの表紙をISBNで指定して表示する）
+function coverUrl(isbn) {
+  return isbn ? `https://books.google.com/books/content?vid=ISBN${toIsbn13(isbn)}&printsec=frontcover&img=1&zoom=1` : '';
+}
+
+// 国立国会図書館サーチ（NDLサーチ）に問い合わせて、本の情報の一覧を返す
+// 混み合っている（429）・一時的なエラー（5xx）・通信の失敗のときは、間をあけて最大3回まで試す
+async function fetchWithRetry(url, tries = 3) {
+  for (let i = 1; ; i++) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return res;
+      if (i >= tries || !(res.status === 429 || res.status >= 500)) {
+        const err = new Error('HTTP ' + res.status); err.status = res.status; throw err;
+      }
+    } catch (err) {
+      if (err.status || i >= tries) throw err;
+    }
+    await sleep(2000 * i); // 2秒、4秒…と待つ
+  }
+}
+
+async function fetchNdlItems(params, cnt = 30) {
+  const key = cnt + '|' + params;
+  if (ndlCache.has(key)) return ndlCache.get(key);
+  const res = await fetchWithRetry(`https://ndlsearch.ndl.go.jp/api/opensearch?cnt=${cnt}&` + params);
+  const xml = new DOMParser().parseFromString(await res.text(), 'application/xml');
+  const items = [...xml.getElementsByTagName('item')].map(it => {
+    const text = tag => it.getElementsByTagName(tag)[0]?.textContent.trim() || '';
+    const isbnEl = [...it.getElementsByTagName('dc:identifier')].find(e => e.getAttribute('xsi:type') === 'dcndl:ISBN');
+    const isbn = (isbnEl?.textContent || '').replace(/[^\dXx]/g, '').toUpperCase();
+    const creators = [...it.getElementsByTagName('dc:creator')].map(e => cleanCreator(e.textContent)).filter(Boolean);
+    const series = text('dcndl:seriesTitle').split(';')[0].trim();
+    const year = (text('dcterms:issued').match(/\d{4}/) || [''])[0];
+    const publisher = text('dc:publisher');
+    return {
+      baseTitle: text('dc:title'),
+      volume: text('dcndl:volume'),
+      creators,
+      isbn,
+      // 版の違いがわかる情報（例：新潮文庫 ・ 新潮社 ・ 2005年）
+      edition: [series, publisher, year && year + '年'].filter(Boolean).join(' ・ '),
+      // 版の名前（例：新潮文庫 / 新潮社 2003年）
+      label: series || [text('dc:publisher'), year && year + '年'].filter(Boolean).join(' '),
+    };
+  });
+  ndlCache.set(key, items);
+  return items;
+}
+
+// 本を探す（検索画面用）
+async function searchNdl(params, cnt = 30) {
+  const items = (await fetchNdlItems(params, cnt)).map(it => ({
+    title: it.baseTitle + (it.volume ? ' ' + it.volume : ''),
+    baseTitle: it.baseTitle,
+    volume: it.volume,
+    authors: it.creators.join(', '),
+    isbn: it.isbn,
+    edition: it.edition,
+    image: coverUrl(it.isbn),
+  }));
+  // 日本の本（ISBNが4または9784で始まる）→ その他のISBNのある本 → ISBNのない本 の順に並べる
+  // （ISBNがないと図書館の蔵書を確認できないため）。同じISBNは1件にまとめる
+  const rank = b => !b.isbn ? 2 : /^(9784|4)/.test(b.isbn) ? 0 : 1;
+  const seen = new Set();
+  return items
+    .filter(b => !b.isbn || (!seen.has(b.isbn) && seen.add(b.isbn)))
+    .sort((a, b) => rank(a) - rank(b));
+}
+
+// 検索結果を表示する（pending：まだ返ってきていない問い合わせの数）
+function renderResults(pending = 0, message = '') {
+  const status = pending
+    ? `<p class="note">${esc(message || (searchResults.length ? '検索中…（ほかの結果も探しています）' : '検索中…（国立国会図書館サーチは時間がかかることがあります）'))}</p>`
+    : '';
+  if (!searchResults.length) {
+    $('#results').innerHTML = status || '<p class="note">見つかりませんでした。タイトルの一部だけで検索するか、下の手入力で追加してください。</p>';
+    return;
+  }
+  // ISBNのない資料（点字・録音・拡大写本など）は、ISBNのある本が見つかっていれば最初は隠す
+  const withIsbn = searchResults.filter(r => r.isbn).length;
+  const hideNoIsbn = withIsbn > 0 && !showNoIsbn;
+  const hiddenCount = hideNoIsbn ? searchResults.length - withIsbn : 0;
+  const more = hiddenCount
+    ? `<p class="note"><a href="#" id="showNoIsbn">ISBNのない資料（点字・録音・古い本など）${hiddenCount}件も表示する</a></p>`
+    : '';
+  $('#results').innerHTML = (fuzzyNote ? `<p class="note">${esc(fuzzyNote)}</p>` : '') + status + searchResults.map((r, i) => hideNoIsbn && !r.isbn ? '' : `
+    <div class="result">
+      ${r.image ? `<img src="${esc(r.image)}" alt="" onerror="this.className='noimg';this.removeAttribute('src')">` : '<div class="noimg"></div>'}
+      <div class="info"><div>${esc(r.title)}</div><div class="a">${esc(r.authors)}</div>${r.edition ? `<div class="ed">${esc(r.edition)}</div>` : ''}<div class="a">${r.isbn ? 'ISBN ' + esc(r.isbn) : ''}</div></div>
+      <button data-i="${i}" data-status="want">読みたい</button>
+      <button data-i="${i}" data-status="read">読んだ</button>
+    </div>`).join('') + more;
+  const link = $('#showNoIsbn');
+  if (link) link.onclick = e => { e.preventDefault(); showNoIsbn = true; renderResults(lastPending); };
+  lastPending = pending;
+}
+
+function addBook(info, status) {
+  const book = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    ...info, status, readDate: '', review: '', kindle: '', holdings: {}, addedAt: Date.now(), updatedAt: Date.now(),
+  };
+  books.push(book);
+  save(); render();
+  checkHoldings(book);
+  return book;
+}
+
+$('#results').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-i]');
+  if (!btn) return;
+  addBook(searchResults[btn.dataset.i], btn.dataset.status);
+  btn.parentElement.querySelectorAll('button').forEach(b => b.disabled = true);
+  btn.textContent = '追加しました';
+});
+
+// 手入力で追加（国立国会図書館サーチにない本用）
+$('#manualForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const title = $('#mTitle').value.trim();
+  if (!title) return;
+  const raw = $('#mIsbn').value.replace(/[^\dXx]/g, '').toUpperCase();
+  const isbn = /^(\d{9}[\dX]|\d{13})$/.test(raw) ? raw : '';
+  if ($('#mIsbn').value.trim() && !isbn) {
+    $('#manualMsg').textContent = 'ISBNは10桁か13桁で入力してください（空欄でも追加できます）。';
+    return;
+  }
+  const status = e.submitter?.dataset.status || 'want';
+  addBook({ title, baseTitle: title, volume: '', authors: $('#mAuthors').value.trim(), isbn, image: coverUrl(isbn) }, status);
+  $('#manualMsg').textContent = `「${title}」を${status === 'want' ? '読みたい' : '読んだ'}に追加しました。`;
+  $('#mTitle').value = $('#mAuthors').value = $('#mIsbn').value = '';
+});
+
+// ---------- 図書館の蔵書確認（カーリル API） ----------
+const CHECK_TIMEOUT_MS = 60000; // これ以上返事のない図書館は「応答なし」にする
+
+async function calilGet(url) {
+  const res = await fetch(url + '&callback=no');
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
+
+const MAX_EDITIONS = 10; // 1冊あたり調べる版の上限（カーリルの回数制限を使いすぎないため）
+const normText = s => String(s || '').normalize('NFKC').replace(/[\s・:：]/g, '').toLowerCase();
+
+// 同じタイトル・同じ著者の別の版（文庫・単行本など）を国立国会図書館サーチで探す
+async function findEditions(book) {
+  const own = { isbn: book.isbn, label: '登録した版' };
+  const title = book.baseTitle || book.title;
+  const author = (book.authors || '').split(',')[0].trim();
+  if (!title || !author) return [own];
+  let items;
+  try {
+    items = await fetchNdlItems(`mediatype=books&title=${encodeURIComponent(title)}&creator=${encodeURIComponent(author)}`, 100);
+  } catch (err) {
+    console.error('別の版の検索に失敗しました', err);
+    return [own];
+  }
+  const editions = [own];
+  const seen = new Set([normIsbn(book.isbn)]);
+  for (const it of items) {
+    if (editions.length >= MAX_EDITIONS) break;
+    if (!it.isbn || !/^(9784|4)/.test(it.isbn)) continue;           // 日本の本だけ（翻訳版を除く）
+    if (seen.has(normIsbn(it.isbn))) continue;
+    if (normText(it.baseTitle) !== normText(title)) continue;         // タイトルが同じ
+    if ((it.volume || '') !== (book.volume || '')) continue;          // 巻が同じ
+    if (!it.creators.some(c => normText(c).includes(normText(author)) || normText(author).includes(normText(c)))) continue; // 著者が同じ（漫画化などを除く）
+    seen.add(normIsbn(it.isbn));
+    editions.push({ isbn: it.isbn, label: it.label || '別の版' });
+  }
+  return editions;
+}
+
+// カーリルの結果を book.holdings に反映する（版ごとの結果をまとめる。まだ確認中の図書館は running のまま）
+function applyCalilResult(book, books_, editions, final) {
+  for (const l of LIBS) {
+    const held = [], states = [];
+    for (const ed of editions) {
+      const r = books_?.[ed.isbn]?.[l.id];
+      const st = !r || r.status === 'Running' ? 'running' : r.status === 'Error' ? 'error' : 'ok';
+      states.push(st);
+      const entries = st === 'ok' ? Object.entries(r.libkey || {}) : [];
+      if (entries.length) held.push({ ed, entries, url: r.reserveurl || '' });
+    }
+    if (held.length) {
+      book.holdings[l.id] = {
+        state: 'held',
+        detail: held.map(h => (editions.length > 1 ? `【${h.ed.label}】` : '') + h.entries.map(([k, v]) => `${k}：${v}`).join('、')).join(' '),
+        url: held[0].url,
+      };
+    } else if (states.includes('running')) {
+      book.holdings[l.id] = final
+        ? (states.includes('ok') ? { state: 'none', editions: editions.length } : { state: 'error', detail: '応答なし' })
+        : { state: 'running' };
+    } else if (states.includes('ok')) {
+      book.holdings[l.id] = { state: 'none', editions: editions.length };
+    } else {
+      book.holdings[l.id] = { state: 'error' };
+    }
+  }
+}
+
+async function checkHoldings(book) {
+  const appkey = localStorage.getItem(KEY_APPKEY);
+  if (!appkey || !book.isbn || book.checking) return;
+  book.checking = true;
+  book.holdings = {};
+  for (const l of LIBS) book.holdings[l.id] = { state: 'running' };
+  render(); refreshOpenBook(book);
+  const base = 'https://api.calil.jp/check?format=json&appkey=' + encodeURIComponent(appkey);
+  try {
+    const editions = await findEditions(book);
+    book.editions = editions;
+    const started = Date.now();
+    let data = await calilGet(`${base}&isbn=${editions.map(e => encodeURIComponent(e.isbn)).join(',')}&systemid=${LIBS.map(l => l.id).join(',')}`);
+    while (true) {
+      const timedOut = Date.now() - started > CHECK_TIMEOUT_MS;
+      const final = data.continue !== 1 || timedOut;
+      applyCalilResult(book, data.books, editions, final);
+      book.holdingsCheckedAt = new Date().toLocaleString('ja-JP');
+      touch(book); save(); render(); refreshOpenBook(book);
+      if (final) break;
+      await sleep(2000); // カーリルの決まり：2秒以上あける
+      data = await calilGet(`${base}&session=${encodeURIComponent(data.session)}`);
+    }
+  } catch (err) {
+    console.error('カーリルへの問い合わせに失敗しました', err);
+    for (const l of LIBS) {
+      if (book.holdings[l.id]?.state === 'running') book.holdings[l.id] = { state: 'error' };
+    }
+  }
+  book.checking = false;
+  touch(book); save(); render(); refreshOpenBook(book);
+}
+
+// ---------- 本の詳細 ----------
+let openId = null;
+
+function openBook(id) {
+  openId = id;
+  renderBook(findBook(id));
+  $('#dlgBook').showModal();
+}
+$('#dlgBook').addEventListener('close', () => { openId = null; });
+
+function refreshOpenBook(book) {
+  if (openId === book.id) renderBook(book);
+}
+
+function holdingsHtml(book) {
+  const appkey = localStorage.getItem(KEY_APPKEY);
+  const rows = LIBS.map(l => {
+    const h = book.holdings?.[l.id];
+    let cell;
+    if (!h) cell = '<span class="ng">未確認</span>';
+    else if (h.state === 'running') cell = '<span class="ng">確認中…</span>';
+    else if (h.state === 'held') cell = `<span class="ok">蔵書あり</span>（${esc(h.detail)}）${h.url ? ` <a href="${esc(h.url)}" target="_blank" rel="noopener">予約</a>` : ''}`;
+    else if (h.state === 'none') cell = h.editions > 1
+      ? `<span class="ng">見つかりませんでした</span>（別の版も含め${h.editions}件のISBNで確認）`
+      : '<span class="ng">このISBNでは見つかりませんでした</span>（別の版は見つからなかったため、登録した版だけ確認）';
+    else if (h.detail === '応答なし') cell = '<span class="er">図書館のシステムから応答がありませんでした</span>（時間をおいて再確認してください）';
+    else cell = '<span class="er">確認できませんでした</span>';
+    return `<tr><td>${l.name}</td><td>${cell}</td></tr>`;
+  }).join('');
+  const kindleUrl = 'https://www.amazon.co.jp/s?i=digital-text&k=' + encodeURIComponent(book.title);
+  const kindleRow = `<tr><td>Kindle</td><td>
+      <select id="fKindle" style="width:auto">
+        <option value="">未確認</option>
+        <option value="yes" ${book.kindle === 'yes' ? 'selected' : ''}>あり</option>
+        <option value="no" ${book.kindle === 'no' ? 'selected' : ''}>なし</option>
+      </select>
+      <a href="${kindleUrl}" target="_blank" rel="noopener">Kindleストアで探す</a></td></tr>`;
+  let note = '';
+  if (!book.isbn) note = '<p class="note">ISBNがないため図書館の蔵書は確認できません。</p>';
+  else if (!appkey) note = '<p class="note">図書館の蔵書を確認するには「設定」でカーリルのキーを登録してください。</p>';
+  else note = `<p class="note">${book.holdingsCheckedAt ? '確認日時：' + esc(book.holdingsCheckedAt) + '　' : ''}<a href="#" id="recheck">再確認</a>　<a href="${calilUrl(book.isbn)}" target="_blank" rel="noopener">カーリルで見る</a>（蔵書情報提供：カーリル）</p>`;
+  return `<table class="hold">${rows}${kindleRow}</table>${note}`;
+}
+
+function renderBook(book) {
+  $('#bookBody').innerHTML = `
+    <div class="detail">
+      <div class="cover">${coverHtml(book)}</div>
+      <div class="body">
+        <h2>${esc(book.title)}</h2>
+        <p class="note">${esc(book.authors)}${book.edition ? '<br>' + esc(book.edition) : ''}${book.isbn ? '<br>ISBN ' + esc(book.isbn) : ''}</p>
+        <div class="field row">
+          <div style="flex:1"><label>状態</label>
+            <select id="fStatus">
+              <option value="want" ${book.status === 'want' ? 'selected' : ''}>読みたい</option>
+              <option value="read" ${book.status === 'read' ? 'selected' : ''}>読んだ</option>
+            </select></div>
+          <div style="flex:1"><label>読了した日付</label>
+            <input type="date" id="fDate" value="${esc(book.readDate)}"></div>
+        </div>
+        <div class="field"><label>感想</label>
+          <textarea id="fReview">${esc(book.review)}</textarea></div>
+        <div class="field"><label>蔵書・Kindle</label>${holdingsHtml(book)}</div>
+      </div>
+    </div>
+    <div class="dlg-foot">
+      <button class="danger" id="btnDelete">削除</button>
+      <button class="primary" data-close-book>閉じる</button>
+    </div>`;
+
+  $('#fStatus').onchange = e => { book.status = e.target.value; touch(book); save(); render(); };
+  $('#fDate').onchange = e => { book.readDate = e.target.value; touch(book); save(); render(); };
+  $('#fReview').oninput = e => { book.review = e.target.value; touch(book); save(); };
+  $('#fKindle').onchange = e => { book.kindle = e.target.value; touch(book); save(); render(); };
+  const re = $('#recheck');
+  if (re) re.onclick = e => { e.preventDefault(); checkHoldings(book); };
+  $('#btnDelete').onclick = () => {
+    if (!confirm(`「${book.title}」を削除しますか？`)) return;
+    books = books.filter(b => b.id !== book.id);
+    deleted[book.id] = Date.now();
+    save(); render(); $('#dlgBook').close();
+  };
+  $('[data-close-book]').onclick = () => $('#dlgBook').close();
+}
+
+// ---------- Kindle確認（一覧をClaudeに渡し、結果を取り込む） ----------
+$('#btnKindle').addEventListener('click', () => {
+  // 「なし」の本も、後からKindle版が出たり前回見落としたりしている可能性があるので毎回含める
+  const targets = sortBooks(books.filter(b => b.status === 'want' && b.kindle !== 'yes'));
+  $('#kindleList').value = targets.length
+    ? 'Kindle版があるか調べてください（読書アプリ）\n' +
+      targets.map(b => [b.isbn || 'ID:' + b.id, b.title, b.authors, b.kindle === 'no' ? '前回なし' : '未確認'].join('\t')).join('\n')
+    : '';
+  $('#kindleList').placeholder = '「読みたい」の本で、Kindleが「あり」以外のものはありません。';
+  $('#copyMsg').textContent = targets.length ? `${targets.length}冊` : '';
+  $('#importMsg').textContent = '';
+  $('#kindleImport').value = '';
+  $('#dlgKindle').showModal();
+});
+
+$('#btnCopyKindle').addEventListener('click', async () => {
+  const text = $('#kindleList').value;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    $('#kindleList').select();
+    document.execCommand('copy');
+  }
+  $('#copyMsg').textContent = 'コピーしました。Claude に貼り付けてください。';
+});
+
+const normIsbn = s => { const d = String(s).replace(/[^\dXx]/g, '').toUpperCase(); return d.length === 10 ? toIsbn13(d) : d; };
+
+$('#btnImportKindle').addEventListener('click', () => {
+  let updated = 0, notFound = 0;
+  for (const line of $('#kindleImport').value.split('\n')) {
+    const answer = /なし/.test(line) ? 'no' : /あり/.test(line) ? 'yes' : '';
+    if (!answer) continue;
+    let book;
+    const idMatch = line.match(/ID:([0-9a-z]+)/i); // ISBNのない本はアプリ内のIDで照合する
+    if (idMatch) {
+      book = books.find(b => b.id === idMatch[1]);
+    } else {
+      const isbnMatch = line.match(/(97[89][\d-]{10,14}|\d[\d-]{8,12}[\dXx])/);
+      if (!isbnMatch) continue;
+      const isbn = normIsbn(isbnMatch[1]);
+      book = books.find(b => b.isbn && normIsbn(b.isbn) === isbn);
+    }
+    if (book) { book.kindle = answer; touch(book); updated++; } else notFound++;
+  }
+  save(); render();
+  $('#importMsg').textContent = updated
+    ? `${updated}冊のKindle欄を記録しました。` + (notFound ? `（${notFound}件はアプリに登録されていない本でした）` : '')
+    : '取り込める行がありませんでした。「ISBN あり」「ISBN なし」の形か確認してください。';
+});
+
+// ---------- 設定 ----------
+$('#btnSettings').addEventListener('click', () => {
+  $('#appkeyInput').value = localStorage.getItem(KEY_APPKEY) || '';
+  $('#ghRepoInput').value = localStorage.getItem(KEY_GH_REPO) || '';
+  $('#ghTokenInput').value = localStorage.getItem(KEY_GH_TOKEN) || '';
+  $('#dlgSettings').showModal();
+});
+$('#btnSaveSettings').addEventListener('click', () => {
+  const setOrRemove = (key, v) => v ? localStorage.setItem(key, v) : localStorage.removeItem(key);
+  setOrRemove(KEY_APPKEY, $('#appkeyInput').value.trim());
+  setOrRemove(KEY_GH_REPO, $('#ghRepoInput').value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\/+$/, ''));
+  setOrRemove(KEY_GH_TOKEN, $('#ghTokenInput').value.trim());
+  $('#dlgSettings').close();
+  showSyncStatus();
+  syncNow();
+});
+
+// ---------- 同期（GitHub の非公開リポジトリの books.json に保存する） ----------
+const SYNC_FILE = 'books.json';
+let syncTimer = null, syncing = false, syncAgain = false, lastSyncAt = 0;
+
+const ghRepo = () => localStorage.getItem(KEY_GH_REPO) || 'chisato975/reading-data';
+const ghToken = () => localStorage.getItem(KEY_GH_TOKEN) || '';
+
+function showSyncStatus(text = '', isError = false) {
+  const el = $('#syncStatus');
+  el.textContent = ghToken() ? text : '';
+  el.className = isError ? 'er' : '';
+}
+
+// 変更のたびにすぐ送らず、少し待ってからまとめて同期する（感想の入力中など）
+function scheduleSync(delay = 3000) {
+  if (!ghToken()) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, delay);
+}
+
+// 日本語を含む文字列と base64 の変換（GitHub の API は base64 でやりとりする）
+function toBase64(s) {
+  const bytes = new TextEncoder().encode(s);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+const fromBase64 = b => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g, '')), c => c.charCodeAt(0)));
+
+async function ghFetch(method, body) {
+  const res = await fetch(`https://api.github.com/repos/${ghRepo()}/contents/${SYNC_FILE}`, {
+    method,
+    cache: 'no-store', // 古い内容を読まないように
+    headers: {
+      Authorization: 'Bearer ' + ghToken(),
+      Accept: 'application/vnd.github+json',
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return res;
+}
+
+// GitHub に保存する内容（確認中の状態や作業用の項目は入れない。端末によって並びが変わらないよう ID 順）
+function remoteText() {
+  const list = [...books].sort((a, b) => a.id < b.id ? -1 : 1).map(b => {
+    const { checking, ...rest } = b;
+    const holdings = {};
+    for (const id in rest.holdings || {}) if (rest.holdings[id].state !== 'running') holdings[id] = rest.holdings[id];
+    return { ...rest, holdings };
+  });
+  const sortedDeleted = Object.fromEntries(Object.entries(deleted).sort());
+  const settings = {};
+  const appkey = localStorage.getItem(KEY_APPKEY);
+  if (appkey) settings.calilAppkey = appkey;
+  return JSON.stringify({ version: 1, books: list, deleted: sortedDeleted, settings }, null, 1);
+}
+
+// GitHub にあるデータとこの端末のデータをまとめる（本ごとに更新が新しいほうを残す）
+function mergeRemote(remote) {
+  for (const [id, t] of Object.entries(remote.deleted || {})) if (!(deleted[id] >= t)) deleted[id] = t;
+  const byId = new Map(books.map(b => [b.id, b]));
+  for (const rb of remote.books || []) {
+    const lb = byId.get(rb.id);
+    if (!lb) { books.push(rb); continue; }
+    if (lb.checking) continue; // 蔵書を確認中の本は、確認が終わってから送る
+    if ((rb.updatedAt || 0) > (lb.updatedAt || 0)) {
+      // 開いている画面が同じ本を指し続けられるよう、入れ物はそのままで中身を入れ替える
+      for (const k of Object.keys(lb)) delete lb[k];
+      Object.assign(lb, rb);
+    }
+  }
+  books = books.filter(b => !(deleted[b.id] >= (b.updatedAt || 0)));
+  if (remote.settings?.calilAppkey && !localStorage.getItem(KEY_APPKEY)) {
+    localStorage.setItem(KEY_APPKEY, remote.settings.calilAppkey);
+  }
+}
+
+async function syncNow() {
+  if (!ghToken()) return;
+  if (syncing) { syncAgain = true; return; }
+  clearTimeout(syncTimer);
+  syncing = true;
+  showSyncStatus('同期中…');
+  try {
+    for (let attempt = 1; ; attempt++) {
+      const res = await ghFetch('GET');
+      let sha, text = '';
+      if (res.ok) {
+        const j = await res.json();
+        sha = j.sha;
+        text = fromBase64(j.content || '');
+        if (text) mergeRemote(JSON.parse(text));
+        saveLocal(); render();
+        if (openId && !findBook(openId)) $('#dlgBook').close(); // ほかの端末で削除された
+      } else if (res.status !== 404) {
+        throw Object.assign(new Error('HTTP ' + res.status), { status: res.status });
+      }
+      const out = remoteText();
+      if (out === text) break; // 変更なし
+      const put = await ghFetch('PUT', {
+        message: '読書アプリのデータを更新',
+        content: toBase64(out),
+        ...(sha ? { sha } : {}),
+      });
+      if (put.ok) break;
+      // ほかの端末が同時に書き込んだときは、読み直してもう一度まとめる
+      if ((put.status === 409 || put.status === 422) && attempt < 3) continue;
+      throw Object.assign(new Error('HTTP ' + put.status), { status: put.status });
+    }
+    lastSyncAt = Date.now();
+    showSyncStatus('同期済み ' + new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }));
+  } catch (err) {
+    console.error('同期に失敗しました', err);
+    showSyncStatus(
+      err.status === 401 ? '同期できません（トークンを確認してください）'
+      : err.status === 403 || err.status === 404 ? '同期できません（リポジトリ名とトークンの権限を確認してください）'
+      : '同期できませんでした（この端末には保存済み）', true);
+  }
+  syncing = false;
+  if (syncAgain) { syncAgain = false; syncNow(); }
+}
+
+$('#syncStatus').addEventListener('click', () => syncNow());
+// アプリに戻ってきたとき（スマホで別のアプリから切り替えたときなど）に最新にする
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && Date.now() - lastSyncAt > 10000) syncNow();
+});
+
+render();
+showSyncStatus();
+syncNow();
+</script>
+</body>
+</html>
