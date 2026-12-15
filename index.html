@@ -32,6 +32,9 @@
   button.danger { border-color: var(--err); color: var(--err); }
   main { padding: 20px; }
   #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 20px; }
+  .genre-h { grid-column: 1 / -1; margin: 10px 0 -6px; padding-bottom: 4px; font-size: 15px;
+    border-bottom: 1px solid var(--line); color: var(--accent); }
+  .genre-h:first-child { margin-top: 0; }
   .empty { color: var(--sub); text-align: center; padding: 60px 0; grid-column: 1 / -1; }
   .card { cursor: pointer; }
   .cover { aspect-ratio: 2 / 3; background: #ddd8cc; border-radius: 4px; overflow: hidden;
@@ -286,8 +289,16 @@ function metaHtml(b) {
           : `<div class="marks">${holdMarks(b)}</div>`}`;
 }
 
-// 一覧を表示する。同期や蔵書確認のたびに全部を描き直すと表紙が一瞬消えてチカチカするので、
-// 変わったところだけを書き換える（表紙は画像が変わったときだけ作り直す）
+const genreOf = b => (b.genre || '').trim() || NO_GENRE;
+
+// ジャンルの並び順：分類の順 → 自分で付けたジャンル（あいうえお順） → 未分類
+function genreOrder(a, b) {
+  const rank = g => g === NO_GENRE ? 2 : GENRES.includes(g) ? 0 : 1;
+  return rank(a) - rank(b) || (rank(a) === 0 ? GENRES.indexOf(a) - GENRES.indexOf(b) : a.localeCompare(b, 'ja'));
+}
+
+// 一覧を表示する（ジャンルごとに見出しを付けて並べる）。同期や蔵書確認のたびに全部を描き直すと
+// 表紙が一瞬消えてチカチカするので、変わったところだけを書き換える（表紙は画像が変わったときだけ作り直す）
 function render() {
   const list = sortBooks(books.filter(b => filter === 'all' || b.status === filter));
   const grid = $('#grid');
@@ -296,23 +307,45 @@ function render() {
     return;
   }
   grid.querySelector('.empty')?.remove();
-  const existing = new Map([...grid.children].map(el => [el.dataset.id, el]));
-  let prev = null;
+  const groups = new Map();
   for (const b of list) {
-    let card = existing.get(b.id);
-    existing.delete(b.id);
-    if (!card) {
-      card = document.createElement('div');
-      card.className = 'card';
-      card.dataset.id = b.id;
-      card.innerHTML = '<div class="cover"></div><div class="meta"></div>';
-    }
-    const cover = coverHtml(b), meta = metaHtml(b);
-    if (card._cover !== cover) { card.firstElementChild.innerHTML = cover; card._cover = cover; }
-    if (card._meta !== meta) { card.lastElementChild.innerHTML = meta; card._meta = meta; }
+    const g = genreOf(b);
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(b);
+  }
+  const existing = new Map([...grid.children].map(el => [el.dataset.key, el]));
+  let prev = null;
+  const place = el => {
     const at = prev ? prev.nextElementSibling : grid.firstElementChild;
-    if (at !== card) grid.insertBefore(card, at);
-    prev = card;
+    if (at !== el) grid.insertBefore(el, at);
+    prev = el;
+  };
+  for (const g of [...groups.keys()].sort(genreOrder)) {
+    let h = existing.get('g:' + g);
+    existing.delete('g:' + g);
+    if (!h) {
+      h = document.createElement('h2');
+      h.className = 'genre-h';
+      h.dataset.key = 'g:' + g;
+    }
+    const label = `${g}（${groups.get(g).length}）`;
+    if (h.textContent !== label) h.textContent = label;
+    place(h);
+    for (const b of groups.get(g)) {
+      let card = existing.get('c:' + b.id);
+      existing.delete('c:' + b.id);
+      if (!card) {
+        card = document.createElement('div');
+        card.className = 'card';
+        card.dataset.id = b.id;
+        card.dataset.key = 'c:' + b.id;
+        card.innerHTML = '<div class="cover"></div><div class="meta"></div>';
+      }
+      const cover = coverHtml(b), meta = metaHtml(b);
+      if (card._cover !== cover) { card.firstElementChild.innerHTML = cover; card._cover = cover; }
+      if (card._meta !== meta) { card.lastElementChild.innerHTML = meta; card._meta = meta; }
+      place(card);
+    }
   }
   for (const el of existing.values()) el.remove();
 }
@@ -462,7 +495,13 @@ async function fetchNdlItems(params, cnt = 30) {
     const series = text('dcndl:seriesTitle').split(';')[0].trim();
     const year = (text('dcterms:issued').match(/\d{4}/) || [''])[0];
     const publisher = text('dc:publisher');
+    // 図書館の分類（日本十進分類法）。新しい版の番号から順に探す
+    const subjects = [...it.getElementsByTagName('dc:subject')];
+    const ndc = ['dcndl:NDC10', 'dcndl:NDC9', 'dcndl:NDC8', 'dcndl:NDC']
+      .map(t => subjects.find(e => e.getAttribute('xsi:type') === t)?.textContent.trim())
+      .find(Boolean) || '';
     return {
+      ndc,
       baseTitle: text('dc:title'),
       volume: text('dcndl:volume'),
       creators,
@@ -477,6 +516,42 @@ async function fetchNdlItems(params, cnt = 30) {
   return items;
 }
 
+// ---------- ジャンル ----------
+// 日本十進分類法の最初の数字で、大まかなジャンルに分ける（詳細画面で好きな名前に変えられる）
+const GENRES = ['総記', '哲学・宗教', '歴史・地理', '社会科学', '自然科学', '技術・工学', '産業', '芸術・スポーツ', '言語', '文学'];
+const NO_GENRE = '未分類';
+function genreFromNdc(ndc) {
+  const m = String(ndc || '').match(/^\d/);
+  return m ? GENRES[Number(m[0])] : '';
+}
+
+// ジャンルがまだ決まっていない登録済みの本に、ISBNで調べてジャンルを付ける
+// （国立国会図書館サーチが混み合わないよう、1冊ずつ間をあけて調べる）
+let fillingGenres = false;
+async function fillGenres() {
+  if (fillingGenres) return;
+  fillingGenres = true;
+  try {
+    for (const b of books) {
+      if (b.genre !== undefined || !b.isbn) continue;
+      let items;
+      try {
+        items = await fetchNdlItems('isbn=' + encodeURIComponent(b.isbn), 5);
+      } catch (err) {
+        console.error('ジャンルの確認に失敗しました（次に開いたときにやり直します）', err);
+        break;
+      }
+      if (b.genre === undefined) { // 調べている間にほかの端末や詳細画面で決まっていたら上書きしない
+        b.genre = genreFromNdc(items.find(it => it.ndc)?.ndc);
+        touch(b); save(); render(); refreshOpenBook(b);
+      }
+      await sleep(1500);
+    }
+  } finally {
+    fillingGenres = false;
+  }
+}
+
 // 本を探す（検索画面用）
 async function searchNdl(params, cnt = 30) {
   const items = (await fetchNdlItems(params, cnt)).map(it => ({
@@ -487,6 +562,7 @@ async function searchNdl(params, cnt = 30) {
     isbn: it.isbn,
     edition: it.edition,
     image: coverUrl(it.isbn),
+    genre: genreFromNdc(it.ndc),
   }));
   // 日本の本（ISBNが4または9784で始まる）→ その他のISBNのある本 → ISBNのない本 の順に並べる
   // （ISBNがないと図書館の蔵書を確認できないため）。同じISBNは1件にまとめる
@@ -533,6 +609,7 @@ function addBook(info, status) {
   books.push(book);
   save(); render();
   checkHoldings(book);
+  if (book.genre === undefined) fillGenres(); // 手入力でISBNを入れた本など
   return book;
 }
 
@@ -723,6 +800,10 @@ function renderBook(book) {
           <div style="flex:1"><label>読了した日付</label>
             <input type="date" id="fDate" value="${esc(book.readDate)}"></div>
         </div>
+        <div class="field"><label>ジャンル（一覧から選ぶか、好きな名前を入力）</label>
+          <input type="text" id="fGenre" list="genreList" value="${esc(book.genre || '')}" placeholder="${book.genre === undefined && book.isbn ? '確認中…' : NO_GENRE}">
+          <datalist id="genreList">${[...new Set([...GENRES, ...books.map(b => (b.genre || '').trim()).filter(Boolean)])]
+            .map(g => `<option value="${esc(g)}">`).join('')}</datalist></div>
         <div class="field"><label>感想</label>
           <textarea id="fReview">${esc(book.review)}</textarea></div>
         <div class="field"><label>蔵書・Kindle</label>${holdingsHtml(book)}</div>
@@ -735,6 +816,7 @@ function renderBook(book) {
 
   $('#fStatus').onchange = e => { book.status = e.target.value; touch(book); save(); render(); };
   $('#fDate').onchange = e => { book.readDate = e.target.value; touch(book); save(); render(); };
+  $('#fGenre').onchange = e => { book.genre = e.target.value.trim(); touch(book); save(); render(); };
   $('#fReview').oninput = e => { book.review = e.target.value; touch(book); save(); };
   $('#fKindle').onchange = e => { book.kindle = e.target.value; touch(book); save(); render(); };
   const re = $('#recheck');
@@ -948,7 +1030,8 @@ document.addEventListener('visibilitychange', () => {
 
 render();
 showSyncStatus();
-syncNow();
+// 同期でほかの端末の結果を受け取ってから、ジャンルがまだない本を調べる
+syncNow().finally(fillGenres);
 </script>
 </body>
 </html>
