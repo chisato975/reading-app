@@ -245,7 +245,10 @@ function calilUrl(isbn) {
 function coverHtml(book) {
   const ph = `<div class="ph">${esc(book.title)}</div>`;
   if (!book.image) return ph;
-  return `<img src="${esc(book.image)}" alt="" loading="lazy" onerror="this.outerHTML=this.dataset.ph" data-ph="${esc(ph)}">`;
+  // 前に登録した本の小さい表紙（幅128px）も、大きいサイズで表示する
+  const src = /^https:\/\/books\.google\.com\/books\/content\?/.test(book.image) && !/[?&]fife=/.test(book.image)
+    ? book.image + '&fife=w600' : book.image;
+  return `<img src="${esc(src)}" alt="" loading="lazy" onerror="this.outerHTML=this.dataset.ph" data-ph="${esc(ph)}">`;
 }
 
 // ---------- 一覧 ----------
@@ -404,8 +407,9 @@ function cleanCreator(s) {
 }
 
 // 表紙画像（Google ブックスの表紙をISBNで指定して表示する）
+// fife=w600 を付けると、スマホでもぼけにくい大きめの画像（幅300px程度）が返ってくる
 function coverUrl(isbn) {
-  return isbn ? `https://books.google.com/books/content?vid=ISBN${toIsbn13(isbn)}&printsec=frontcover&img=1&zoom=1` : '';
+  return isbn ? `https://books.google.com/books/content?vid=ISBN${toIsbn13(isbn)}&printsec=frontcover&img=1&zoom=1&fife=w600` : '';
 }
 
 // 国立国会図書館サーチ（NDLサーチ）に問い合わせて、本の情報の一覧を返す
