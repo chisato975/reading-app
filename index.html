@@ -276,6 +276,18 @@ function holdMarks(book) {
   return marks.join('');
 }
 
+function metaHtml(b) {
+  return `
+        <div class="t">${esc(b.title)}</div>
+        <div class="a">${esc(b.authors)}</div>
+        <div class="d">${b.status === 'read' ? '読了 ' + (b.readDate ? b.readDate.replaceAll('-', '/') : '（日付未入力）') : '読みたい'}</div>
+        ${b.isbn && b.holdingsCheckedAt
+          ? `<a class="marks" href="${calilUrl(b.isbn)}" target="_blank" rel="noopener" title="カーリルで見る" onclick="event.stopPropagation()">${holdMarks(b)}</a>`
+          : `<div class="marks">${holdMarks(b)}</div>`}`;
+}
+
+// 一覧を表示する。同期や蔵書確認のたびに全部を描き直すと表紙が一瞬消えてチカチカするので、
+// 変わったところだけを書き換える（表紙は画像が変わったときだけ作り直す）
 function render() {
   const list = sortBooks(books.filter(b => filter === 'all' || b.status === filter));
   const grid = $('#grid');
@@ -283,18 +295,26 @@ function render() {
     grid.innerHTML = `<div class="empty">本がありません。「＋ 本を追加」から登録してください。</div>`;
     return;
   }
-  grid.innerHTML = list.map(b => `
-    <div class="card" data-id="${b.id}">
-      <div class="cover">${coverHtml(b)}</div>
-      <div class="meta">
-        <div class="t">${esc(b.title)}</div>
-        <div class="a">${esc(b.authors)}</div>
-        <div class="d">${b.status === 'read' ? '読了 ' + (b.readDate ? b.readDate.replaceAll('-', '/') : '（日付未入力）') : '読みたい'}</div>
-        ${b.isbn && b.holdingsCheckedAt
-          ? `<a class="marks" href="${calilUrl(b.isbn)}" target="_blank" rel="noopener" title="カーリルで見る" onclick="event.stopPropagation()">${holdMarks(b)}</a>`
-          : `<div class="marks">${holdMarks(b)}</div>`}
-      </div>
-    </div>`).join('');
+  grid.querySelector('.empty')?.remove();
+  const existing = new Map([...grid.children].map(el => [el.dataset.id, el]));
+  let prev = null;
+  for (const b of list) {
+    let card = existing.get(b.id);
+    existing.delete(b.id);
+    if (!card) {
+      card = document.createElement('div');
+      card.className = 'card';
+      card.dataset.id = b.id;
+      card.innerHTML = '<div class="cover"></div><div class="meta"></div>';
+    }
+    const cover = coverHtml(b), meta = metaHtml(b);
+    if (card._cover !== cover) { card.firstElementChild.innerHTML = cover; card._cover = cover; }
+    if (card._meta !== meta) { card.lastElementChild.innerHTML = meta; card._meta = meta; }
+    const at = prev ? prev.nextElementSibling : grid.firstElementChild;
+    if (at !== card) grid.insertBefore(card, at);
+    prev = card;
+  }
+  for (const el of existing.values()) el.remove();
 }
 
 $('#grid').addEventListener('click', e => {
