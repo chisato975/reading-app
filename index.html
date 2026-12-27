@@ -28,6 +28,8 @@
   .actions { margin-left: auto; display: flex; gap: 8px; }
   button { font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 6px;
     border: 1px solid var(--accent); background: #fff; color: var(--accent); cursor: pointer; white-space: nowrap; }
+  a.btn { display: inline-block; font-size: 14px; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--accent);
+    background: var(--accent); color: #fff; text-decoration: none; white-space: nowrap; }
   button.primary { background: var(--accent); color: #fff; }
   button.danger { border-color: var(--err); color: var(--err); }
   main { padding: 20px; }
@@ -188,9 +190,10 @@
   <div class="dlg">
     <h2>Kindle確認</h2>
     <div class="field">
-      <label>① Kindleが「あり」以外（未確認・なし）の「読みたい」本の一覧をコピーして、Claude に貼り付けてください</label>
+      <label>① Kindleが「あり」以外（未確認・なし）の「読みたい」本の一覧を Claude に送って調べてもらいます。入力欄が空のときは貼り付けてください（コピー済みです）</label>
       <textarea id="kindleList" readonly style="min-height:90px"></textarea>
-      <div class="row" style="margin-top:6px; align-items:center">
+      <div class="row" style="margin-top:6px; align-items:center; flex-wrap:wrap">
+        <a class="btn" id="btnOpenClaude" href="https://claude.ai/new" target="_blank" rel="noopener">コピーして Claude を開く</a>
         <button id="btnCopyKindle">一覧をコピー</button>
         <span class="note" id="copyMsg"></span>
       </div>
@@ -1083,13 +1086,27 @@ $('#btnKindle').addEventListener('click', () => {
   const targets = sortBooks(books.filter(b => b.status === 'want' && b.kindle !== 'yes'));
   $('#kindleList').value = targets.length
     ? 'Kindle版があるか調べてください（読書アプリ）\n' +
+      '結果は1冊1行で、行の先頭の番号（ISBN または「ID:〜」）をそのまま書き、続けて「あり」か「なし」だけを書いてください。例：9784101215235 あり\n' +
+      '確認できなかった本は行に入れず、別に教えてください。\n\n' +
       targets.map(b => [b.isbn || 'ID:' + b.id, b.title, b.authors, b.kindle === 'no' ? '前回なし' : '未確認'].join('\t')).join('\n')
     : '';
+  // 一覧が短いときは、Claude の入力欄に最初から入れておく（長いとURLが長くなりすぎて開けないため、貼り付けてもらう）
+  const prefilled = 'https://claude.ai/new?q=' + encodeURIComponent($('#kindleList').value);
+  $('#btnOpenClaude').href = targets.length && prefilled.length <= 6000 ? prefilled : 'https://claude.ai/new';
+  $('#btnOpenClaude').style.display = targets.length ? '' : 'none';
   $('#kindleList').placeholder = '「読みたい」の本で、Kindleが「あり」以外のものはありません。';
   $('#copyMsg').textContent = targets.length ? `${targets.length}冊` : '';
   $('#importMsg').textContent = '';
   $('#kindleImport').value = '';
   $('#dlgKindle').showModal();
+});
+
+// Claude のページに切り替わる前にコピーを終わらせる（リンクはそのまま開く）
+$('#btnOpenClaude').addEventListener('click', () => {
+  const text = $('#kindleList').value;
+  $('#kindleList').select();
+  if (!document.execCommand('copy')) navigator.clipboard?.writeText(text).catch(err => console.error('コピーできませんでした', err));
+  $('#copyMsg').textContent = 'Claude の結果をコピーしたら、ここに戻って②に貼り付けてください。';
 });
 
 $('#btnCopyKindle').addEventListener('click', async () => {
