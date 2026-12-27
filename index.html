@@ -79,6 +79,9 @@
   a { color: var(--accent); }
   #syncStatus { font-size: 12px; color: var(--sub); cursor: pointer; }
   #syncStatus.er { color: var(--err); }
+  /* 説明の出し分け：指で操作する端末ではスマホ用、それ以外ではパソコン用 */
+  .for-phone { display: none; }
+  @media (pointer: coarse) { .for-phone { display: block; } .for-pc { display: none; } }
   @media (max-width: 520px) {
     .detail { flex-direction: column; }
     header { padding: 10px 12px; gap: 8px 12px; }
@@ -122,6 +125,7 @@
       <button class="primary" type="submit">検索</button>
     </form>
     <div class="results" id="results"></div>
+    <p class="note" style="margin:14px 0 0"><a href="#" id="openAmazon">Amazonのほしい物リストからまとめて追加する</a></p>
     <details id="manualBox" style="margin-top:14px">
       <summary class="note" style="cursor:pointer">検索で見つからない本を手入力で追加する（Kindleだけの本など）</summary>
       <form id="manualForm" style="margin-top:10px">
@@ -136,6 +140,41 @@
       </form>
     </details>
     <div class="dlg-foot"><button data-close>閉じる</button></div>
+  </div>
+</dialog>
+
+<!-- Amazonのほしい物リストから追加 -->
+<dialog id="dlgAmazon">
+  <div class="dlg">
+    <h2>Amazonのほしい物リストから追加</h2>
+    <div class="for-phone note">
+      <b>まとめて追加する</b>
+      <ol style="padding-left:20px; margin:4px 0 10px">
+        <li><a href="https://www.amazon.co.jp/hz/wishlist/ls" target="_blank" rel="noopener">Amazonのほしい物リスト</a>をSafariなどのブラウザで開く（Amazonアプリが開いてしまうときは、このリンクを長押しして「開く」を選ぶ）</li>
+        <li>いちばん下までスクロールして、全部の商品を表示する</li>
+        <li>文字を長押しして「すべてを選択」→「コピー」</li>
+        <li>ここに戻って「貼り付け」を押す</li>
+      </ol>
+      <b>Amazonアプリから1冊ずつ追加する</b>
+      <ol style="padding-left:20px; margin:4px 0 10px">
+        <li>本のページで「共有」→「コピー」</li>
+        <li>ここに戻って「貼り付け」を押す</li>
+      </ol>
+    </div>
+    <ol class="note for-pc" style="padding-left:20px; margin-top:0">
+      <li><a href="https://www.amazon.co.jp/hz/wishlist/ls" target="_blank" rel="noopener">Amazonのほしい物リスト</a>をブラウザで開く</li>
+      <li>いちばん下までスクロールして、全部の商品を表示する</li>
+      <li>ページ全体を選んでコピーする（Ctrl+A → Ctrl+C）</li>
+      <li>下の枠に貼り付ける（Ctrl+V）</li>
+    </ol>
+    <button class="primary for-phone" id="btnPasteAmazon" style="width:100%; margin-bottom:8px; padding:10px">貼り付け</button>
+    <textarea id="amazonPaste" placeholder="ここに貼り付け" style="min-height:60px"></textarea>
+    <p class="note" id="amazonMsg"></p>
+    <div class="results" id="amazonResults" style="max-height:40vh"></div>
+    <div class="dlg-foot">
+      <button data-close>閉じる</button>
+      <button class="primary" id="btnAddAmazon" disabled>読みたいに追加</button>
+    </div>
   </div>
 </dialog>
 
@@ -533,7 +572,7 @@ async function fillGenres() {
   fillingGenres = true;
   try {
     for (const b of books) {
-      if (b.genre !== undefined || !b.isbn) continue;
+      if (b.genre !== undefined || !b.isbn || b.needsInfo) continue;
       let items;
       try {
         items = await fetchNdlItems('isbn=' + encodeURIComponent(b.isbn), 5);
@@ -637,6 +676,214 @@ $('#manualForm').addEventListener('submit', e => {
   $('#manualMsg').textContent = `「${title}」を${status === 'want' ? '読みたい' : '読んだ'}に追加しました。`;
   $('#mTitle').value = $('#mAuthors').value = $('#mIsbn').value = '';
 });
+
+// ---------- Amazonのほしい物リストから追加 ----------
+// コピーしたページの中の商品リンク（/dp/商品番号）から本を見つける。
+// 紙の本の商品番号は ISBN-10 と同じなので、そこから ISBN がわかる
+let amazonItems = [];
+
+const asinOf = url => (String(url).match(/\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})(?![A-Z0-9])/) || [])[1] || '';
+
+function asinToIsbn(asin) {
+  if (!/^\d{9}[\dX]$/.test(asin)) return '';
+  let sum = 0;
+  for (let i = 0; i < 10; i++) sum += (10 - i) * (asin[i] === 'X' ? 10 : Number(asin[i]));
+  return sum % 11 === 0 ? toIsbn13(asin) : '';
+}
+
+function parseAmazonHtml(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  let links = [...doc.querySelectorAll('a[href]')].filter(a => asinOf(a.getAttribute('href')));
+  // ほしい物リストの商品のリンクには coliid が付く。あればそれだけを使い、おすすめ商品などを除く
+  const listed = links.filter(a => /[?&]coliid=/.test(a.getAttribute('href')));
+  if (listed.length) links = listed;
+  const byAsin = new Map();
+  for (const a of links) {
+    const asin = asinOf(a.getAttribute('href'));
+    if (!byAsin.has(asin)) byAsin.set(asin, []);
+    byAsin.get(asin).push(a);
+  }
+  const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+  const items = [];
+  for (const [asin, as] of byAsin) {
+    // ほかの商品のリンクが入らない範囲まで外側に広げて、その商品の欄とみなす
+    let box = as[0];
+    while (box.parentElement && box.parentElement !== doc.body
+      && [...box.parentElement.querySelectorAll('a[href]')].every(a => [asin, ''].includes(asinOf(a.getAttribute('href'))))) box = box.parentElement;
+    const textsIn = el => {
+      const out = [], walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) { const t = clean(walker.currentNode.nodeValue); if (t) out.push(t); }
+      return out;
+    };
+    // 「夏目 漱石 (文庫)」のような行
+    const byline = /^(?:(?:作成者|著者)\s*[:：]\s*)?(.*?)\s*[（(]((?:Kindle版|文庫|単行本|新書|大型本|コミック|ペーパーバック|ハードカバー|雑誌|ムック|楽譜)[^()（）]*)[)）]$/;
+    // 書名：リストの商品名 → リンクの title → 見出し → リンクの中のいちばん長い文字 の順に探す
+    // （スマホ版のページでは、商品の欄全体が1つのリンクになっていることがある）
+    const longest = list => [...list].sort((x, y) => y.length - x.length)[0];
+    const nameEl = box.querySelector('[id^="itemName"]');
+    const heading = as.map(a => a.querySelector('h1,h2,h3,h4') || a.closest('h1,h2,h3,h4')).find(Boolean);
+    const linkTexts = as.flatMap(textsIn);
+    const title = (nameEl && (clean(nameEl.title) || clean(nameEl.textContent)))
+      || clean(as.find(a => clean(a.title))?.title)
+      || clean(heading?.textContent)
+      || longest(linkTexts.filter(t => !byline.test(t))) || longest(linkTexts);
+    if (!title) continue;
+    let authors = '', format = '';
+    for (const t of textsIn(box)) {
+      const m = t !== title && t.match(byline); // 書名の「(文庫)」などと間違えない
+      if (m) { authors = m[1]; format = m[2]; break; }
+    }
+    items.push({ asin, title, authors, isbn: asinToIsbn(asin), kindle: /^Kindle版/.test(format), format });
+  }
+  return items;
+}
+
+// 商品ページのURLだけを貼り付けたとき用
+function parseAmazonText(text) {
+  const items = new Map();
+  for (const url of text.match(/https?:\/\/[^\s]+/g) || []) {
+    const asin = asinOf(url);
+    if (!asin || items.has(asin)) continue;
+    let slug = (url.match(/amazon\.co\.jp\/([^/?]+)\/dp\//) || [])[1] || '';
+    try { slug = decodeURIComponent(slug); } catch { /* 読めないときはそのまま */ }
+    if (slug === '-') slug = '';
+    const isbn = asinToIsbn(asin);
+    items.set(asin, { asin, title: slug.replace(/-/g, ' ') || (isbn ? 'ISBN ' + isbn : '商品番号 ' + asin), authors: '', isbn, kindle: false, format: '' });
+  }
+  return [...items.values()];
+}
+
+// Amazonアプリの「共有」でコピーした文字（書名と短いURL）から、書名を取り出す
+function sharedTitle(text) {
+  if (!/https?:\/\/(?:amzn\.(?:asia|to|eu)|a\.co)\//.test(text)) return '';
+  return text.replace(/https?:\/\/\S+/g, ' ')
+    .replace(/^\s*(?:Amazon(?:\.co\.jp)?(?:で|の)[^:：\n]*[:：]|Amazon(?:\.co\.jp)?\s*[:：|])/i, ' ')
+    .replace(/[（(【\[][^）)】\]]*[）)】\]]/g, ' ') // (新潮文庫) や [Kindle版] など
+    .replace(/[「」『』"“”]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function loadAmazon(html, text) {
+  amazonItems = html ? parseAmazonHtml(html) : [];
+  if (!amazonItems.length) amazonItems = parseAmazonText(text);
+  for (const it of amazonItems) {
+    it.registered = books.some(b => b.asin === it.asin || (it.isbn && b.isbn && normIsbn(b.isbn) === it.isbn));
+    it.sameTitle = !it.registered && books.some(b => normText(b.title) === normText(it.title));
+    it.isBook = !!it.isbn || it.kindle || !!it.format;
+  }
+  renderAmazon();
+  const title = amazonItems.length ? '' : sharedTitle(text);
+  if (title) { // 短いURLからは本を特定できないので、書名でいつもの検索をして選んでもらう
+    $('#amazonMsg').textContent = '';
+    $('#dlgAmazon').close();
+    $('#btnAdd').click();
+    $('#searchInput').value = title;
+    $('#searchForm').requestSubmit();
+  }
+}
+
+function renderAmazon() {
+  $('#amazonResults').innerHTML = amazonItems.map((it, i) => {
+    const note = it.registered ? '登録済み' : it.sameTitle ? '同じタイトルの本が登録済み' : !it.isBook ? '本ではないかもしれません' : '';
+    return `
+    <label class="result" style="cursor:pointer; flex-wrap:nowrap">
+      <input type="checkbox" data-i="${i}" ${it.registered ? 'disabled' : note ? '' : 'checked'}>
+      <div class="info" style="min-width:0"><div>${esc(it.title)}</div><div class="a">${esc([it.authors, it.format].filter(Boolean).join(' ・ '))}</div>${note ? `<div class="ed">${note}</div>` : ''}</div>
+    </label>`;
+  }).join('');
+  $('#amazonMsg').textContent = amazonItems.length
+    ? `${amazonItems.length}件見つかりました。追加する本にチェックを付けてください。`
+    : '商品が見つかりませんでした。ほしい物リストのページ全体をコピーしたか確認してください（amzn.asia などの短いURLだけでは読み取れません）。';
+  updateAmazonButton();
+}
+
+function updateAmazonButton() {
+  const n = $('#amazonResults').querySelectorAll('input:checked').length;
+  $('#btnAddAmazon').disabled = !n;
+  $('#btnAddAmazon').textContent = n ? `${n}冊を読みたいに追加` : '読みたいに追加';
+}
+
+$('#openAmazon').addEventListener('click', e => {
+  e.preventDefault();
+  $('#dlgAdd').close();
+  amazonItems = [];
+  $('#amazonPaste').value = '';
+  renderAmazon();
+  $('#amazonMsg').textContent = '';
+  $('#dlgAmazon').showModal();
+});
+// 貼り付けた内容にはリンクも入っているので、文字だけになる前に受け取る
+$('#amazonPaste').addEventListener('paste', e => {
+  e.preventDefault();
+  loadAmazon(e.clipboardData.getData('text/html'), e.clipboardData.getData('text/plain'));
+});
+// スマホ用の「貼り付け」ボタン（使えないときは枠に貼り付けてもらう）
+$('#btnPasteAmazon').addEventListener('click', async () => {
+  try {
+    const read = async type => {
+      const item = clip.find(c => c.types.includes(type));
+      return item ? (await item.getType(type)).text() : '';
+    };
+    const clip = await navigator.clipboard.read();
+    loadAmazon(await read('text/html'), await read('text/plain') || await read('text/uri-list'));
+  } catch (err) {
+    console.error('貼り付けできませんでした', err);
+    $('#amazonMsg').textContent = '貼り付けできませんでした。下の枠を長押しして「ペースト」を選んでください。';
+  }
+});
+$('#amazonPaste').addEventListener('input', e => loadAmazon('', e.target.value));
+$('#amazonResults').addEventListener('change', updateAmazonButton);
+
+$('#btnAddAmazon').addEventListener('click', () => {
+  const chosen = [...$('#amazonResults').querySelectorAll('input:checked')].map(c => amazonItems[c.dataset.i]);
+  const now = Date.now();
+  chosen.forEach((it, i) => books.push({
+    id: now.toString(36) + i.toString(36) + Math.random().toString(36).slice(2, 6),
+    title: it.title, baseTitle: it.title, volume: '', authors: it.authors, isbn: it.isbn, asin: it.asin,
+    image: coverUrl(it.isbn), status: 'want', readDate: '', review: '', kindle: it.kindle ? 'yes' : '',
+    holdings: {}, addedAt: now - i, updatedAt: now, // ほしい物リストと同じ順に並べる
+    ...(it.isbn ? { needsInfo: true } : {}),
+  }));
+  save(); render();
+  amazonItems = [];
+  renderAmazon();
+  $('#amazonPaste').value = '';
+  $('#amazonMsg').textContent = `${chosen.length}冊を追加しました。著者・ジャンル・図書館の蔵書は、これから1冊ずつ調べます（閉じてもかまいません）。`;
+  fillAmazonInfo().finally(fillGenres);
+});
+
+// まとめて追加した本の情報と蔵書を1冊ずつ調べる（途中でページを閉じても、次に開いたときに続きから調べる）
+let fillingAmazon = false;
+async function fillAmazonInfo() {
+  if (fillingAmazon) return;
+  fillingAmazon = true;
+  try {
+    let id;
+    while ((id = books.find(b => b.needsInfo)?.id)) {
+      const isbn = findBook(id).isbn;
+      let found;
+      try {
+        found = await searchNdl('isbn=' + encodeURIComponent(isbn), 5);
+      } catch (err) {
+        console.error('本の情報の確認に失敗しました（次に開いたときにやり直します）', err);
+        break;
+      }
+      const book = findBook(id); // 調べている間に削除されていることがある
+      if (!book) continue;
+      const info = found.find(r => r.isbn && normIsbn(r.isbn) === normIsbn(isbn));
+      if (info) {
+        for (const k of ['title', 'baseTitle', 'volume', 'edition']) book[k] = info[k];
+        book.authors = info.authors || book.authors;
+        book.genre ??= info.genre;
+      }
+      delete book.needsInfo;
+      touch(book); save(); render();
+      await checkHoldings(book);
+      await sleep(1500);
+    }
+  } finally {
+    fillingAmazon = false;
+  }
+}
 
 // ---------- 図書館の蔵書確認（カーリル API） ----------
 const CHECK_TIMEOUT_MS = 60000; // これ以上返事のない図書館は「応答なし」にする
@@ -1031,7 +1278,7 @@ document.addEventListener('visibilitychange', () => {
 render();
 showSyncStatus();
 // 同期でほかの端末の結果を受け取ってから、ジャンルがまだない本を調べる
-syncNow().finally(fillGenres);
+syncNow().finally(fillAmazonInfo).finally(fillGenres);
 </script>
 </body>
 </html>
