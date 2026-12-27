@@ -113,9 +113,11 @@
     <option value="genre">ジャンル別</option>
   </select>
   <span id="syncStatus" title="押すと今すぐ同期します"></span>
+  <span class="note" id="refreshStatus"></span>
   <div class="actions">
     <button class="primary" id="btnAdd">＋ 本を追加</button>
     <button id="btnKindle">Kindle確認</button>
+    <button id="btnRefresh">図書館確認</button>
     <button id="btnSettings">設定</button>
   </div>
 </header>
@@ -1008,12 +1010,12 @@ async function checkHoldings(book) {
   touch(book); save(); render(); refreshOpenBook(book);
 }
 
-// ---------- 図書館の蔵書の自動更新 ----------
-// 「読みたい」本のうち、前回の確認から1週間以上たったものを、古い順に1冊ずつ調べ直す
-const REFRESH_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+// ---------- 図書館の蔵書をまとめて確認（「図書館確認」を押したときだけ） ----------
+// 「読みたい」本のうち、24時間以内に確認していないものを、古い順に1冊ずつ調べ直す
+const REFRESH_AFTER_MS = 24 * 60 * 60 * 1000;
 const REFRESH_MAX = 50; // 1回に調べる冊数の上限（カーリルの回数制限を使いすぎないため）
-const refreshTried = new Set(); // 応答のない本を、ページを開いている間に何度も調べないため
-let refreshing = false;
+const refreshTried = new Set(); // 1回の確認で、応答のない本を何度も調べないため
+let refreshing = false, refreshStop = false;
 
 function holdingsCheckedTime(b) {
   if (b.holdingsCheckedTs) return b.holdingsCheckedTs;
@@ -1025,22 +1027,43 @@ const needsRefresh = b => b.status === 'want' && b.isbn && !b.needsInfo && !b.ch
   && !refreshTried.has(b.id) && Date.now() - holdingsCheckedTime(b) >= REFRESH_AFTER_MS;
 
 async function refreshHoldings() {
-  if (refreshing || !localStorage.getItem(KEY_APPKEY)) return;
+  const status = $('#refreshStatus'), btn = $('#btnRefresh');
+  if (refreshing) { // 確認中にもう一度押したら止める
+    refreshStop = true;
+    btn.disabled = true;
+    status.textContent = '今の本が終わったら止めます…';
+    return;
+  }
+  if (!localStorage.getItem(KEY_APPKEY)) { status.textContent = '「設定」でカーリルのキーを登録してください'; return; }
+  refreshTried.clear();
+  const waiting = books.filter(needsRefresh).length;
+  if (!waiting) { status.textContent = '確認する本はありません（24時間以内に確認済み）'; return; }
+  const total = Math.min(waiting, REFRESH_MAX);
+  let updated = 0, failed = 0, message = '';
   refreshing = true;
+  refreshStop = false;
+  btn.textContent = '止める';
   try {
-    for (let n = 0; n < REFRESH_MAX; n++) {
+    for (let n = 1; n <= total && !refreshStop; n++) {
       const book = books.filter(needsRefresh).sort((a, b) => holdingsCheckedTime(a) - holdingsCheckedTime(b))[0];
       if (!book) break;
-      await recheckQuietly(book);
+      status.textContent = `図書館を確認中 ${n}/${total}冊`;
       refreshTried.add(book.id);
-      await sleep(3000);
+      if (await recheckQuietly(book)) updated++; else failed++;
+      if (n < total && !refreshStop) await sleep(3000);
     }
   } catch (err) {
-    console.error('蔵書の自動更新を中断しました（次に開いたときにやり直します）', err);
+    console.error('蔵書の確認を中断しました', err);
+    message = '通信できず中断しました。';
   } finally {
     refreshing = false;
+    btn.disabled = false;
+    btn.textContent = '図書館確認';
   }
+  const rest = waiting - updated - failed;
+  status.textContent = message + `${updated}冊を確認しました` + (failed ? `・${failed}冊は応答なし` : '') + (rest > 0 ? `・残り${rest}冊` : '');
 }
+$('#btnRefresh').addEventListener('click', refreshHoldings);
 
 // 今の表示を残したまま調べ、終わってから入れ替える。応答のなかった図書館は前回の結果を残す
 async function recheckQuietly(book) {
@@ -1056,7 +1079,7 @@ async function recheckQuietly(book) {
       data = await calilGet(`${base}&session=${encodeURIComponent(data.session)}`);
     }
     applyCalilResult(result, data.books, editions, true);
-    if (LIBS.every(l => result.holdings[l.id].state === 'error')) return; // 何もわからなければ変えない
+    if (LIBS.every(l => result.holdings[l.id].state === 'error')) return false; // 何もわからなければ変えない
     const old = book.holdings || {};
     book.holdings = Object.fromEntries(LIBS.map(l => {
       const now = result.holdings[l.id], before = old[l.id];
@@ -1066,6 +1089,7 @@ async function recheckQuietly(book) {
     book.holdingsCheckedAt = new Date().toLocaleString('ja-JP');
     book.holdingsCheckedTs = Date.now();
     touch(book);
+    return true;
   } finally {
     book.checking = false;
     save(); render();
@@ -1374,13 +1398,13 @@ async function syncNow() {
 $('#syncStatus').addEventListener('click', () => syncNow());
 // アプリに戻ってきたとき（スマホで別のアプリから切り替えたときなど）に最新にする
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && Date.now() - lastSyncAt > 10000) syncNow().finally(refreshHoldings);
+  if (document.visibilityState === 'visible' && Date.now() - lastSyncAt > 10000) syncNow();
 });
 
 render();
 showSyncStatus();
 // 同期でほかの端末の結果を受け取ってから、ジャンルがまだない本を調べる
-syncNow().finally(fillAmazonInfo).finally(fillGenres).finally(refreshHoldings);
+syncNow().finally(fillAmazonInfo).finally(fillGenres);
 </script>
 </body>
 </html>
