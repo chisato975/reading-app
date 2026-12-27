@@ -108,6 +108,10 @@
     <button data-filter="want">読みたい</button>
     <button data-filter="read">読んだ</button>
   </nav>
+  <select id="sortOrder" aria-label="並び順" style="width:auto">
+    <option value="added">登録順</option>
+    <option value="genre">ジャンル別</option>
+  </select>
   <span id="syncStatus" title="押すと今すぐ同期します"></span>
   <div class="actions">
     <button class="primary" id="btnAdd">＋ 本を追加</button>
@@ -243,6 +247,7 @@ const LIBS = [
 ];
 const KEY_BOOKS = 'reading-app-books';
 const KEY_APPKEY = 'reading-app-calil-appkey';
+const KEY_SORT = 'reading-app-sort';          // 一覧の並び順（端末ごと）
 const KEY_DELETED = 'reading-app-deleted';    // 削除した本の記録（ほかの端末でも消すため）{ id: 削除した時刻 }
 const KEY_GH_REPO = 'reading-app-github-repo';
 const KEY_GH_TOKEN = 'reading-app-github-token';
@@ -256,6 +261,7 @@ for (const b of books) for (const id in (b.holdings || {})) if (b.holdings[id].s
 // 表示できなかった国立国会図書館の表紙画像を、Google ブックスの表紙に置き換える
 for (const b of books) if (b.isbn && /ndlsearch\.ndl\.go\.jp\/thumbnail/.test(b.image || '')) b.image = coverUrl(b.isbn);
 let filter = 'all';
+let sortOrder = localStorage.getItem(KEY_SORT) === 'genre' ? 'genre' : 'added';
 let searchResults = [];
 let searchSeq = 0;
 let fuzzyNote = '';
@@ -339,10 +345,12 @@ function genreOrder(a, b) {
   return rank(a) - rank(b) || (rank(a) === 0 ? GENRES.indexOf(a) - GENRES.indexOf(b) : a.localeCompare(b, 'ja'));
 }
 
-// 一覧を表示する（ジャンルごとに見出しを付けて並べる）。同期や蔵書確認のたびに全部を描き直すと
+// 一覧を表示する（登録順、またはジャンルごとに見出しを付けて並べる）。同期や蔵書確認のたびに全部を描き直すと
 // 表紙が一瞬消えてチカチカするので、変わったところだけを書き換える（表紙は画像が変わったときだけ作り直す）
 function render() {
-  const list = sortBooks(books.filter(b => filter === 'all' || b.status === filter));
+  const byGenre = sortOrder === 'genre';
+  const shown = books.filter(b => filter === 'all' || b.status === filter);
+  const list = byGenre ? sortBooks(shown) : shown.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0)); // 登録が新しい順
   const grid = $('#grid');
   if (!list.length) {
     grid.innerHTML = `<div class="empty">本がありません。「＋ 本を追加」から登録してください。</div>`;
@@ -351,7 +359,7 @@ function render() {
   grid.querySelector('.empty')?.remove();
   const groups = new Map();
   for (const b of list) {
-    const g = genreOf(b);
+    const g = byGenre ? genreOf(b) : '';
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push(b);
   }
@@ -363,16 +371,18 @@ function render() {
     prev = el;
   };
   for (const g of [...groups.keys()].sort(genreOrder)) {
-    let h = existing.get('g:' + g);
-    existing.delete('g:' + g);
-    if (!h) {
-      h = document.createElement('h2');
-      h.className = 'genre-h';
-      h.dataset.key = 'g:' + g;
+    if (byGenre) {
+      let h = existing.get('g:' + g);
+      existing.delete('g:' + g);
+      if (!h) {
+        h = document.createElement('h2');
+        h.className = 'genre-h';
+        h.dataset.key = 'g:' + g;
+      }
+      const label = `${g}（${groups.get(g).length}）`;
+      if (h.textContent !== label) h.textContent = label;
+      place(h);
     }
-    const label = `${g}（${groups.get(g).length}）`;
-    if (h.textContent !== label) h.textContent = label;
-    place(h);
     for (const b of groups.get(g)) {
       let card = existing.get('c:' + b.id);
       existing.delete('c:' + b.id);
@@ -403,6 +413,13 @@ document.querySelectorAll('.tabs button').forEach(btn => btn.addEventListener('c
   filter = btn.dataset.filter;
   render();
 }));
+
+$('#sortOrder').value = sortOrder;
+$('#sortOrder').addEventListener('change', e => {
+  sortOrder = e.target.value;
+  localStorage.setItem(KEY_SORT, sortOrder);
+  render();
+});
 
 document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
 
