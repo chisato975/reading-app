@@ -928,7 +928,7 @@ async function findEditions(book) {
     items = await fetchNdlItems(`mediatype=books&title=${encodeURIComponent(title)}&creator=${encodeURIComponent(author)}`, 100);
   } catch (err) {
     console.error('別の版の検索に失敗しました', err);
-    return [own];
+    return book.editions?.length ? book.editions : [own]; // 前に見つけた版があればそれを使う
   }
   const editions = [own];
   const seen = new Set([normIsbn(book.isbn)]);
@@ -992,6 +992,7 @@ async function checkHoldings(book) {
       const final = data.continue !== 1 || timedOut;
       applyCalilResult(book, data.books, editions, final);
       book.holdingsCheckedAt = new Date().toLocaleString('ja-JP');
+      book.holdingsCheckedTs = Date.now();
       touch(book); save(); render(); refreshOpenBook(book);
       if (final) break;
       await sleep(2000); // カーリルの決まり：2秒以上あける
@@ -1005,6 +1006,72 @@ async function checkHoldings(book) {
   }
   book.checking = false;
   touch(book); save(); render(); refreshOpenBook(book);
+}
+
+// ---------- 図書館の蔵書の自動更新 ----------
+// 「読みたい」本のうち、前回の確認から1週間以上たったものを、古い順に1冊ずつ調べ直す
+const REFRESH_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+const REFRESH_MAX = 50; // 1回に調べる冊数の上限（カーリルの回数制限を使いすぎないため）
+const refreshTried = new Set(); // 応答のない本を、ページを開いている間に何度も調べないため
+let refreshing = false;
+
+function holdingsCheckedTime(b) {
+  if (b.holdingsCheckedTs) return b.holdingsCheckedTs;
+  const m = (b.holdingsCheckedAt || '').match(/\d+/g); // 前からある本は「2026/12/27 18:15:16」の形だけを持っている
+  return m && m.length >= 6 ? new Date(m[0], m[1] - 1, m[2], m[3], m[4], m[5]).getTime() : 0;
+}
+
+const needsRefresh = b => b.status === 'want' && b.isbn && !b.needsInfo && !b.checking && b.id !== openId
+  && !refreshTried.has(b.id) && Date.now() - holdingsCheckedTime(b) >= REFRESH_AFTER_MS;
+
+async function refreshHoldings() {
+  if (refreshing || !localStorage.getItem(KEY_APPKEY)) return;
+  refreshing = true;
+  try {
+    for (let n = 0; n < REFRESH_MAX; n++) {
+      const book = books.filter(needsRefresh).sort((a, b) => holdingsCheckedTime(a) - holdingsCheckedTime(b))[0];
+      if (!book) break;
+      await recheckQuietly(book);
+      refreshTried.add(book.id);
+      await sleep(3000);
+    }
+  } catch (err) {
+    console.error('蔵書の自動更新を中断しました（次に開いたときにやり直します）', err);
+  } finally {
+    refreshing = false;
+  }
+}
+
+// 今の表示を残したまま調べ、終わってから入れ替える。応答のなかった図書館は前回の結果を残す
+async function recheckQuietly(book) {
+  const base = 'https://api.calil.jp/check?format=json&appkey=' + encodeURIComponent(localStorage.getItem(KEY_APPKEY));
+  book.checking = true;
+  try {
+    const editions = await findEditions(book);
+    const started = Date.now();
+    const result = { holdings: {} };
+    let data = await calilGet(`${base}&isbn=${editions.map(e => encodeURIComponent(e.isbn)).join(',')}&systemid=${LIBS.map(l => l.id).join(',')}`);
+    while (data.continue === 1 && Date.now() - started <= CHECK_TIMEOUT_MS) {
+      await sleep(2000); // カーリルの決まり：2秒以上あける
+      data = await calilGet(`${base}&session=${encodeURIComponent(data.session)}`);
+    }
+    applyCalilResult(result, data.books, editions, true);
+    if (LIBS.every(l => result.holdings[l.id].state === 'error')) return; // 何もわからなければ変えない
+    const old = book.holdings || {};
+    book.holdings = Object.fromEntries(LIBS.map(l => {
+      const now = result.holdings[l.id], before = old[l.id];
+      return [l.id, now.state === 'error' && ['held', 'none'].includes(before?.state) ? { ...before, stale: true } : now];
+    }));
+    book.editions = editions;
+    book.holdingsCheckedAt = new Date().toLocaleString('ja-JP');
+    book.holdingsCheckedTs = Date.now();
+    touch(book);
+  } finally {
+    book.checking = false;
+    save(); render();
+    // 詳細画面で入力している途中なら描き直さない
+    if (!document.activeElement?.closest('#bookBody input, #bookBody textarea, #bookBody select')) refreshOpenBook(book);
+  }
 }
 
 // ---------- 本の詳細 ----------
@@ -1034,6 +1101,7 @@ function holdingsHtml(book) {
       : '<span class="ng">このISBNでは見つかりませんでした</span>（別の版は見つからなかったため、登録した版だけ確認）';
     else if (h.detail === '応答なし') cell = '<span class="er">図書館のシステムから応答がありませんでした</span>（時間をおいて再確認してください）';
     else cell = '<span class="er">確認できませんでした</span>';
+    if (h?.stale) cell += ' <span class="note">※最新の確認では応答がなく、前回の結果です</span>';
     return `<tr><td>${l.name}</td><td>${cell}</td></tr>`;
   }).join('');
   const kindleUrl = 'https://www.amazon.co.jp/s?i=digital-text&k=' + encodeURIComponent(book.title);
@@ -1306,13 +1374,13 @@ async function syncNow() {
 $('#syncStatus').addEventListener('click', () => syncNow());
 // アプリに戻ってきたとき（スマホで別のアプリから切り替えたときなど）に最新にする
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && Date.now() - lastSyncAt > 10000) syncNow();
+  if (document.visibilityState === 'visible' && Date.now() - lastSyncAt > 10000) syncNow().finally(refreshHoldings);
 });
 
 render();
 showSyncStatus();
 // 同期でほかの端末の結果を受け取ってから、ジャンルがまだない本を調べる
-syncNow().finally(fillAmazonInfo).finally(fillGenres);
+syncNow().finally(fillAmazonInfo).finally(fillGenres).finally(refreshHoldings);
 </script>
 </body>
 </html>
